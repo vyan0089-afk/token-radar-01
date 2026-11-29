@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Radar-9 — Token Launch Radar</title>
+<title>Radar-10 — Token Launch Radar</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header>
-  <h1>Radar-9 <span>Token Launch Radar</span></h1>
+  <h1>Radar-10 <span>Token Launch Radar</span></h1>
   <p class="sub">Pre-token protocols, priced by a model fitted to the snapshot's own traded comps and tested held out. An implied value is this board's own claim, never a promise a token will exist.</p>
   <p class="meta" id="meta"></p>
 </header>
@@ -39,6 +39,7 @@
     <div><h3>Fitted curve ± bootstrap s.e. (200 refits)</h3><table id="ev-coef"></table></div>
     <div><h3>New blind test 1 — walk-forward at 2023-01-01</h3><table id="ev-wf2301"></table></div>
     <div><h3>New blind test 2 — random 80/20 splits, 5 seeds</h3><table id="ev-splits"></table></div>
+    <div><h3>The record behind the odds — years listed → share with a token</h3><table id="ev-age-rate"></table></div>
   </div>
 </section>
 
@@ -56,7 +57,7 @@
   <div class="filters">
     <div class="tabs" id="verdict-tabs"></div>
     <div class="tabs" id="group-tabs"></div>
-    <label>Deposit <select id="deposit"><option value="1000">$1,000</option><option value="10000">$10,000</option></select></label>
+    <label>Deposit <select id="deposit"><option value="1000">$1,000</option><option value="5000">$5,000</option><option value="25000">$25,000</option></select></label>
     <label>Drop share <select id="drop"><option value="0.035">3.5%</option><option value="0.07" selected>7%</option><option value="0.14">14%</option></select></label>
     <label>Horizon <select id="horizon"><option value="84" selected>12 wk</option><option value="28">4 wk</option><option value="182">26 wk</option></select></label>
     <label>Search <input id="search" type="search" placeholder="name, chain, category"></label>
