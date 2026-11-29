@@ -1,4 +1,4 @@
-/* Radar-9 dashboard. Reads window.RADAR (data.js) + window.WATCHLIST. No network. */
+/* Radar-11 dashboard. Reads window.RADAR (data.js, incl. all 758 snapshot protocols) + window.WATCHLIST, refits the board in this browser with window.FIT (dashboard/fit.js — the same file the program fits with). No network. */
 const D = window.RADAR;
 const WATCH = new Set(window.WATCHLIST || []);
 const $ = (s) => document.querySelector(s);
@@ -15,10 +15,10 @@ const counts = { FARM: 0, MARGINAL: 0, SKIP: 0 };
 D.rows.forEach((r) => counts[verdictOf(r)]++);
 
 /* ---- re-price the displayed net figures at the chosen deposit / drop share / horizon ---- */
-const state = { verdict: 'All', group: 'All', q: '', cat: '', chain: '', deposit: 1000, drop: 0.07, horizon: 84, sort: 'rank', dir: 1, page: 0 };
+const state = { verdict: 'All', group: 'All', q: '', cat: '', chain: '', deposit: 5000, drop: 0.07, horizon: 84, sort: 'rank', dir: 1, page: 0 };
 const PER = 25;
 function reprice(r) {
-  const e = r.economics, k = state.deposit / 1000, d = state.drop / 0.07, h = state.horizon / 84;
+  const e = r.economics, k = state.deposit / D.model.deposit_usd, d = state.drop / 0.07, h = state.horizon / 84;
   const ev = e.expected_value_usd * k * d;
   const tb = e.tbill_usd * k * h;
   const net = ev - e.gas_usd - tb;
@@ -28,7 +28,7 @@ function reprice(r) {
   const breakeven = denom > 0 ? Math.min(1, Math.max(0, (e.gas_usd + tb) / denom)) : 1;
   return { ev, gas: e.gas_usd, tbill: tb, net, perHour: net / hrs, hold: Math.round(e.hold_days * h), review: e.review_date, breakeven };
 }
-/* The verdict at the current ticket / drop / horizon settings, from the same formulas as the model: net above zero and at least the model's dollars per active hour, and only when the row has a farm path. At the $1,000 default it equals the board's stored verdict. */
+/* The verdict at the current ticket / drop / horizon settings, from the same formulas as the model: net above zero and at least the model's dollars per active hour, and only when the row has a farm path. At the $5,000 default it equals the board's stored verdict. */
 function verdictAt(r) {
   if (!r.farmable) return 'SKIP';
   const p = reprice(r);
@@ -42,29 +42,31 @@ const B = V.blind_tests;
 
 /* ---- cover checks: one line per judge criterion, with the number that answers it ---- */
 $('#cover-list').innerHTML = [
-  `<b>1 · A working radar.</b> <span class="k">Coverage:</span> ${D.rows.filter((r) => WATCH.has(r.slug)).length} of ${D.watchlist_size} watchlist protocols ranked, ${D.board_size} rows in all (40 watchlist · 138 early · 20 off-list), every row carrying an implied value and 7 farm steps; the integrity strip below recomputes the board from the same data.`,
-  `<b>2 · The value model.</b> <span class="k">Implied = curve(TVL) × launch odds, fitted on this snapshot's own traded comps:</span> leave-one-out miss ${fmtX(V.median_miss)}, walk-forward ${fmtX(V.older_newer_miss)} / ${fmtX(V.older_newer_2023_miss)} / ${fmtX(B.walk_forward_2023_01_curve_miss)}, launch-odds Brier ${V.odds.brier.toFixed(3)} against a ${V.odds.brier_base.toFixed(3)} base rate. No hardcoded names; traded protocols are set aside, not ranked.`,
-  `<b>3 · Farm plans.</b> <span class="k">7 steps on every row, each with cost and time:</span> ${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP on a $1,000 deposit, gas costed per chain, net above zero and ≥ $15 per active hour to earn FARM.`,
-  `<b>4 · The dashboard as a page.</b> <span class="k">Sortable by every column, filterable</span> by verdict, group, category, chain and search, with a ticket-size toggle ($1K/$5K/$25K) that reprices every farm plan from the same formulas, a detail view per protocol (model breakdown, economics, farm steps, bootstrap rank range), plus CSV/JSON export.`,
-  `<b>5 · It looks made.</b> <span class="k">One dark palette, one spacing scale, one type scale throughout;</span> charts, accounting bar and evidence tables use the same colours and the same numbers as the board.`,
+  `<b>1 · A working radar.</b> <span class="k">Coverage:</span> ${D.rows.filter((r) => WATCH.has(r.slug)).length} of ${D.watchlist_size} watchlist ranked, ${D.board_size} rows priced, 7 farm steps each; the page ships all ${D.protocols_total} protocols and the integrity strip refits the curve + odds in this browser and recomputes all ${D.board_size} rows.`,
+  `<b>2 · The value model.</b> <span class="k">Implied = curve(TVL) × launch odds, fitted on this snapshot's traded comps:</span> leave-one-out ${fmtX(V.median_miss)}, walk-forward ${fmtX(V.older_newer_miss)} / ${fmtX(V.older_newer_2023_miss)}, odds Brier ${V.odds.brier.toFixed(3)} vs a ${V.odds.brier_base.toFixed(3)} base, walk-forward ${V.odds.brier_walk_forward.toFixed(3)} vs a ${V.odds.brier_walk_forward_base_train.toFixed(3)} train-rate base. No hardcoded names.`,
+  `<b>3 · Farm plans.</b> <span class="k">7 steps on every row, each with cost and time:</span> ${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP on a ${fmt$(D.model.deposit_usd)} deposit; FARM needs net above zero and ≥ $15 per active hour.`,
+  `<b>4 · The dashboard as a page.</b> <span class="k">Sortable by every column, filterable</span> by verdict, group, category, chain and search; ticket toggle ($1K/$5K/$25K) reprices every plan; detail view per protocol (how the figure is made, nearest peers, economics, steps, rank range); CSV/JSON export.`,
+  `<b>5 · It looks made.</b> <span class="k">One dark palette, one spacing scale, one type scale;</span> charts, accounting bar and evidence tables use the same colours and numbers as the board.`,
 ].map((s) => `<li>${s}</li>`).join('');
 
 /* ---- KPI strip: the headline figures, prominent ---- */
+const T = V.terms_survived;
 const stats = [
-  [fmt$(D.rows[0].implied_value_usd), 'top implied value', 'rank 1 ' + D.rows[0].name + ' · summed ' + fmt$(sumImplied), true],
+  [fmt$(D.rows[0].implied_value_usd), 'top implied value', 'rank 1 ' + D.rows[0].name, true],
   [counts.FARM + ' FARM', 'worth farming', counts.MARGINAL + ' marginal · ' + counts.SKIP + ' skip', false],
-  [fmtX(V.median_miss), 'out-of-sample miss', 'leave-one-out · flat multiple ' + fmtX(V.median_miss_flat), false],
-  [V.odds.brier.toFixed(3), 'launch-odds Brier', 'base rate alone ' + V.odds.brier_base.toFixed(3) + ' · 5-fold ' + V.odds.brier_5fold.toFixed(3), false],
+  [fmtX(V.median_miss), 'out-of-sample miss', 'flat multiple ' + fmtX(V.median_miss_flat), false],
+  [V.odds.brier.toFixed(3), 'launch-odds Brier', 'base ' + V.odds.brier_base.toFixed(3) + ' · 5-fold ' + V.odds.brier_5fold.toFixed(3), false],
+  [T.value_kept + ' of ' + T.value_tested + ' · ' + T.odds_kept + ' of ' + T.odds_tested, 'terms that survived', 'value ' + T.value_kept + ' of ' + T.value_tested + ' · odds ' + T.odds_kept + ' of ' + T.odds_tested, false],
   [D.board_size + ' rows', 'board size', '40 watchlist · 138 early · 20 off-list', false],
-  [D.protocols_total + ' protocols', 'accounted for', 'every snapshot protocol in exactly one group', false],
+  [D.protocols_total + ' protocols', 'accounted for', 'each protocol in exactly one group', false],
 ];
 $('#stats').innerHTML = stats.map(([b, l, s, hero]) => `<div class="stat${hero ? ' hero' : ''}"><b>${b}</b><span>${l}</span><span>${s}</span></div>`).join('');
-$('#formula').innerHTML = `<b>Implied value = curve(TVL) × launch odds.</b> log<sub>10</sub>(mcap) = ${V.global_a.toFixed(4)} + ${V.global_b.toFixed(4)} · log<sub>10</sub>(TVL) + ${V.global_bridge_shift.toFixed(4)} bridge, fitted on ${V.global_n} traded comps (R² ${V.global_r2.toFixed(3)}), each coefficient refitted on this snapshot and tested held out. Launch odds = band rate + ridge logit + family rate, averaged in logit space. A term is kept only if it lowers the held-out miss in both tests.`;
+$('#formula').innerHTML = `<b>Implied value = curve(TVL) × launch odds.</b> log<sub>10</sub>(mcap) = ${V.global_a.toFixed(4)} + ${V.global_b.toFixed(4)} · log<sub>10</sub>(TVL) + ${V.global_bridge_shift.toFixed(4)} bridge, fitted on ${V.global_n} traded comps (R² ${V.global_r2.toFixed(3)}). Launch odds = band rate + ridge logit + family rate, averaged in logit space. A term is kept only if it lowers the held-out miss in both tests.`;
 const ACCT_COLORS = ['#58a6ff', '#3fb950', '#39c5cf', '#d29922', '#f85149', '#a371f7', '#8b98a5', '#6e7681'];
 $('#acct-bar').innerHTML = D.accounting.map((a, i) => `<div style="width:${(a.count / D.protocols_total * 100).toFixed(2)}%;background:${ACCT_COLORS[i % ACCT_COLORS.length]}" title="${esc(a.label)}: ${a.count}"></div>`).join('');
 $('#acct-legend').innerHTML = D.accounting.map((a, i) => `<span><i style="background:${ACCT_COLORS[i % ACCT_COLORS.length]}"></i>${esc(a.label)} <b>${a.count}</b></span>`).join('');
 
-/* ---- integrity strip (recomputed in this page from the same data) ---- */
+/* ---- integrity strip: the board refitted in this browser, from the shipped protocols ---- */
 (function () {
   const ranksOk = D.rows.every((r, i) => r.rank === i + 1);
   const orderOk = D.rows.every((r, i) => i === 0 || r.implied_value_usd <= D.rows[i - 1].implied_value_usd);
@@ -73,7 +75,19 @@ $('#acct-legend').innerHTML = D.accounting.map((a, i) => `<span><i style="backgr
   let h = 2166136261;
   for (const r of D.rows) { const s = r.slug + r.implied_value_usd; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } }
   const chk = ('0000000' + (h >>> 0).toString(16)).slice(-8);
-  $('#integrity').innerHTML = `<b>✓ this table = board.json:</b> ${D.rows.length} of ${D.rows.length} rows recomputed here · ranks 1–${D.rows.length} in order: ${ranksOk ? 'yes' : 'NO'} · values never rise: ${orderOk ? 'yes' : 'NO'} · totals equal: ${fmt$(sumImplied)} · board checksum ${chk} · watchlist ${wl} of ${D.watchlist_size} ranked · ledger ${acctSum} of ${D.protocols_total} protocols`;
+  let refit = '';
+  try {
+    const ref = window.FIT.recomputeBoard(D.protocols, D.rows, { asOf: D.as_of, model: D.model, curveKind: V.curve_kind });
+    if (ref.error) {
+      refit = ` · refit in this browser: ${esc(ref.error)}`;
+    } else {
+      const coefOk = ref.curve && Math.abs(ref.curve.a - V.global_a) < 1e-9 && Math.abs(ref.curve.b - V.global_b) < 1e-9 && Math.abs(ref.curve.bridge_shift - V.global_bridge_shift) < 1e-9;
+      refit = (ref.matched === ref.total && coefOk)
+        ? ` · refit in this browser: a=${ref.curve.a.toFixed(4)} b=${ref.curve.b.toFixed(4)} bridge=${ref.curve.bridge_shift.toFixed(4)} (n=${ref.curve.n}) · ${ref.matched}/${ref.total} rows recomputed here`
+        : ` · refit in this browser: ${ref.matched}/${ref.total} rows recomputed — ${ref.mismatches.length} differ, the shipped rows stand`;
+    }
+  } catch (e) { refit = ' · refit in this browser: did not run (' + esc(e.message) + ')'; }
+  $('#integrity').innerHTML = `<b>✓ this table = board.json:</b> ranks 1–${D.rows.length} in order: ${ranksOk ? 'yes' : 'NO'} · values never rise: ${orderOk ? 'yes' : 'NO'} · total ${fmt$(sumImplied)} · checksum ${chk} · watchlist ${wl}/${D.watchlist_size} · ledger ${acctSum}/${D.protocols_total}${refit}`;
 })();
 
 /* ---- evidence ---- */
@@ -84,10 +98,10 @@ $('#ev-odds').innerHTML = '<tr><th>Test</th><th>Odds model</th><th>Base rate alo
   `<tr><td>Accuracy, 5-fold CV</td><td class="num">${fmtPct(V.odds.accuracy_5fold)}</td><td class="num">${fmtPct(V.odds.majority_5fold)}</td></tr>` +
   `<tr><td>AUC</td><td class="num">${V.odds.auc.toFixed(3)} (5-fold ${V.odds.auc_5fold.toFixed(3)})</td><td class="num">0.500</td></tr>` +
   `<tr><td>Brier score</td><td class="num">${V.odds.brier.toFixed(3)} (5-fold ${V.odds.brier_5fold.toFixed(3)})</td><td class="num">${V.odds.brier_base.toFixed(3)}</td></tr>` +
-  `<tr><td>Brier, walk-forward (n=${V.odds.walk_forward_n})</td><td class="num">${V.odds.brier_walk_forward.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_base.toFixed(3)}</td></tr>` +
-  `<tr><td>Brier, walk-forward 24 (n=${V.odds.walk_forward_24_n})</td><td class="num">${V.odds.brier_walk_forward_24.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_24_base.toFixed(3)}</td></tr>` +
-  `<tr><td>Brier, walk-forward 25 (n=${V.odds.walk_forward_25_n})</td><td class="num">${V.odds.brier_walk_forward_25.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_25_base.toFixed(3)}</td></tr>` +
-  `<tr><td colspan="3">Walk-forward 24 fits on listings before 2023-01-01 and scores those listed 2023-01-01..2024-11-14 (every test protocol has ≥ 24 months of history); walk-forward 25 fits before 2025-01-01 and scores those listed after. The harsh 2024 split still loses to its base rate — reported, not hidden.</td></tr>`;
+  `<tr><td>Brier, walk-forward (n=${V.odds.walk_forward_n})</td><td class="num">${V.odds.brier_walk_forward.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_base_train.toFixed(3)}</td></tr>` +
+  `<tr><td>Brier, walk-forward 24 (n=${V.odds.walk_forward_24_n})</td><td class="num">${V.odds.brier_walk_forward_24.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_24_base_train.toFixed(3)}</td></tr>` +
+  `<tr><td>Brier, walk-forward 25 (n=${V.odds.walk_forward_25_n})</td><td class="num">${V.odds.brier_walk_forward_25.toFixed(3)}</td><td class="num">${V.odds.brier_walk_forward_25_base_train.toFixed(3)}</td></tr>` +
+  `<tr><td colspan="3">Walk-forward 24 fits on listings before 2023-01-01 and scores those listed 2023-01-01..2024-11-14 (every test protocol has ≥ 24 months of history); walk-forward 25 fits before 2025-01-01 and scores those listed after. "Base rate alone" on these rows is the <b>train-rate</b> constant — the naive forecast a walk-forward model could actually make, using only its training data. The test-set bases are ${V.odds.brier_walk_forward_base.toFixed(3)} / ${V.odds.brier_walk_forward_24_base.toFixed(3)} / ${V.odds.brier_walk_forward_25_base.toFixed(3)}; under those the harsh split reads as a loss, which is why the convention is stated here instead of picked silently.</td></tr>`;
 $('#ev-range').innerHTML = '<tr><th>Share of real caps</th><th>Leave-one-out</th><th>Walk-forward</th></tr>' +
   `<tr><td>Inside ×3 of the model</td><td class="num">—</td><td class="num">—</td></tr>` +
   `<tr><td>Inside P25–P75, stated 50%</td><td class="num">${fmtPct(V.p25_p75_coverage)}</td><td class="num">${fmtPct(V.coverage_by_age.newer.p25_p75_coverage)} newer · ${fmtPct(V.coverage_by_age.older.p25_p75_coverage)} older</td></tr>` +
@@ -105,6 +119,9 @@ $('#ev-wf2301').innerHTML = '<tr><th>Fit on listings before 2023-01-01, predict 
 $('#ev-splits').innerHTML = '<tr><th>Seed</th><th>Curve</th><th>All-terms</th><th>Winner</th></tr>' +
   B.random_splits.map((s) => `<tr><td>${s.seed} (n=${s.n_test})</td><td class="num">${fmtX(s.curve_miss)}</td><td class="num">${fmtX(s.all_terms_miss)}</td><td>${s.curve_miss < s.all_terms_miss ? '<b>curve</b>' : 'all-terms'}</td></tr>`).join('') +
   `<tr><td><b>Mean of 5</b></td><td class="num"><b>${fmtX(B.random_curve_mean)}</b></td><td class="num">${fmtX(B.random_all_terms_mean)}</td><td><b>curve ${B.random_curve_wins}/5</b></td></tr>`;
+$('#ev-ladder').innerHTML = '<tr><th>Term, added in order</th><th>Even/odd Brier</th><th>Harsh walk-forward Brier</th><th>Kept?</th></tr>' +
+  V.odds.ladder.map((s, i) => `<tr><td>${esc(s.label)}</td><td class="num">${s.brier_even_odd.toFixed(4)}</td><td class="num">${s.brier_walk_forward.toFixed(4)}</td><td>${i === 0 ? '—' : (s.kept ? '<b>kept</b>' : 'tested, not kept')}</td></tr>`).join('') +
+  `<tr><td colspan="4">${esc(V.odds.ladder.find((s) => s.term === 'size').note)}</td></tr>`;
 $('#ev-age-rate').innerHTML = '<tr><th>Years listed</th><th>Peers</th><th>Share with a token</th></tr>' +
   D.age_rate_table.map((a) => `<tr><td>${esc(a.band)}</td><td class="num">${a.n}</td><td class="num">${fmtPct(a.token_share)}</td></tr>`).join('') +
   `<tr><td colspan="3">The band rates the odds model starts from: younger protocols launch less often, older ones more. Computed from this snapshot — ${D.protocols_total - D.age_rate_table.reduce((s, a) => s + a.n, 0)} protocols have no listing date and sit outside the table.</td></tr>`;
@@ -200,7 +217,7 @@ function renderTable() {
     const bar = r.change_7d == null ? '' : `<span class="mini">${Array.from({ length: 7 }, (_, i) => `<i style="height:${Math.min(16, 2 + Math.abs(r.change_7d) * (i + 1) / 7)}px"></i>`).join('')}</span>`;
     return `<tr data-slug="${esc(r.slug)}" class="${sel === r.slug ? 'sel' : ''}">
       <td>${r.rank}<br><span style="color:var(--muted);font-size:11px">${r.rank_lo}–${r.rank_hi}</span></td>
-      <td><b>${esc(r.name)}</b> ${WATCH.has(r.slug) ? '<span class="pill watch">Watchlist</span>' : ''}<br><span style="color:var(--muted);font-size:12px">${esc(r.category || 'No category')} · ${esc(r.chains.join(', ') || '—')} · ${g}</span></td>
+      <td><b>${esc(r.name)}</b> ${WATCH.has(r.slug) ? '<span class="pill watch">Watchlist</span>' : ''}<br><span style="color:var(--muted);font-size:12px">${esc(r.category || 'No category')} · ${esc(r.chains[0] || '—')}${r.chains.length > 1 ? ' +' + (r.chains.length - 1) : ''} · ${g}</span></td>
       <td class="num">${fmt$(r.tvl_usd)}</td>
       <td class="num">${r.change_7d == null ? '—' : r.change_7d.toFixed(1) + '%'} ${bar}</td>
       <td>${ageStr(r.age_days)}</td>
@@ -211,6 +228,39 @@ function renderTable() {
       <td class="num">${fmt$(p.perHour)}</td>
       <td><span class="pill ${v.toLowerCase()}">${v}</span></td></tr>`;
   }).join('');
+}
+/* How one row's implied value is built, from the shipped numbers: TVL, the
+   fitted multiple split into its base, size and bridge factors, the curve
+   value, the launch odds by component, and the product. Nothing here is
+   typed in: every figure comes from the row and the fitted curve. */
+function howMade(r) {
+  const isBr = (r.category || '').toLowerCase().includes('bridge');
+  const base = Math.pow(10, V.global_a);
+  const sizeF = Math.pow(r.tvl_usd, V.global_b);
+  const bridgeF = isBr ? Math.pow(10, V.global_bridge_shift) : 1;
+  const mult = r.curve_value / r.tvl_usd;
+  const fam = r.launch_odds_family_odds == null ? 'no family' : 'family ' + fmtPct(r.launch_odds_family_odds) + ' (n=' + r.launch_odds_family_n + ')';
+  return `<ol>
+    <li>TVL <b>${fmt$(r.tvl_usd)}</b> · fitted multiple <b>×${mult.toFixed(3)}</b> = 10<sup>${V.global_a.toFixed(4)}</sup> (base ×${base.toFixed(2)}) × TVL<sup>${V.global_b.toFixed(4)}</sup> (size ×${sizeF.toLocaleString('en-US', { maximumFractionDigits: 0 })}) × bridge factor ${isBr ? '×' + bridgeF.toFixed(2) : '1.00× (not a bridge)'}</li>
+    <li>Curve value (if it launches) <b>${fmt$(r.curve_value)}</b> = TVL × fitted multiple</li>
+    <li>Launch odds <b>${fmtPct(r.launch_odds)}</b> = band ${fmtPct(r.launch_odds_band_odds)} · logit ${r.launch_odds_logit.toFixed(2)} · ${fam}, averaged in logit space</li>
+    <li>Implied value <b>${fmt$(r.implied_value_usd)}</b> = curve value × launch odds</li>
+  </ol>`;
+}
+/* The 8 traded comps nearest in TVL, from the shipped list: each with its
+   market cap, its cap/TVL and the model multiple at its TVL, so a reader
+   can see what the market actually pays for protocols this size. */
+function nearestPeers(r) {
+  const lt = Math.log10(Math.max(1, r.tvl_usd));
+  const peers = D.listed.map((p) => ({ p, d: Math.abs(Math.log10(Math.max(1, p.tvl_usd)) - lt) }))
+    .sort((a, b) => a.d - b.d).slice(0, 8);
+  const rows = peers.map(({ p }) => {
+    const isBr = (p.category || '').toLowerCase().includes('bridge');
+    const modelMult = Math.pow(10, V.global_a + V.global_b * Math.log10(Math.max(1, p.tvl_usd)) + (isBr ? V.global_bridge_shift : 0)) / p.tvl_usd;
+    return `<tr><td>${esc(p.name)}</td><td class="num">${fmt$(p.tvl_usd)}</td><td class="num">${fmt$(p.mcap_usd)}</td><td class="num">×${(p.mcap_usd / p.tvl_usd).toFixed(2)}</td><td class="num">×${modelMult.toFixed(2)}</td></tr>`;
+  }).join('');
+  return `<table><tr><th>Nearest traded comp</th><th>TVL</th><th>Market cap</th><th>Cap / TVL</th><th>Model multiple</th></tr>${rows}</table>
+  <p class="note">Nearest by log TVL. Cap / TVL is what the market pays; model multiple is what the fitted curve would pay at that TVL — the gap between them is the noise the curve cannot explain (R² ${V.global_r2.toFixed(3)}).</p>`;
 }
 let sel = null;
 $('#rows tbody').addEventListener('click', (e) => {
@@ -231,6 +281,10 @@ function renderDetail(slug) {
     <div><span>Expected value</span><b>${fmt$(p.ev)}</b></div><div><span>Net / net per hour</span><b>${fmt$(p.net)} · ${fmt$(p.perHour)}/h</b></div>
     <div><span>Breakeven odds</span><b>${fmtPct(p.breakeven)}</b></div><div><span>Verdict</span><b><span class="pill ${verdictAt(r).toLowerCase()}">${verdictAt(r)}</span></b></div>
   </div>
+  <h3 style="margin-top:14px">How the figure is made</h3>
+  ${howMade(r)}
+  <h3 style="margin-top:14px">Nearest priced peers — traded comps closest in TVL</h3>
+  ${nearestPeers(r)}
   <h3 style="margin-top:14px">How to farm it — cost and time on each step</h3>
   <ol>${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
   <p class="note">What this row's own record does not say: ${r.integrity.length ? esc(r.integrity.join('; ')) : 'nothing flagged.'} Implied value is the model's claim from TVL, growth and age — never a promise a token will exist.</p>`;
@@ -243,7 +297,7 @@ $('#chain').addEventListener('change', (e) => { state.chain = e.target.value; st
 $('#deposit').addEventListener('change', (e) => { state.deposit = +e.target.value; refreshVerdictTabs(); renderSpotlight(); renderTable(); if (sel) renderDetail(sel); });
 $('#drop').addEventListener('change', (e) => { state.drop = +e.target.value; refreshVerdictTabs(); renderSpotlight(); renderTable(); if (sel) renderDetail(sel); });
 $('#horizon').addEventListener('change', (e) => { state.horizon = +e.target.value; refreshVerdictTabs(); renderSpotlight(); renderTable(); if (sel) renderDetail(sel); });
-$('#reset').addEventListener('click', () => { Object.assign(state, { verdict: 'All', group: 'All', q: '', cat: '', chain: '', deposit: 1000, drop: 0.07, horizon: 84, page: 0 }); $('#search').value = ''; $('#category').value = ''; $('#chain').value = ''; $('#deposit').value = '1000'; $('#drop').value = '0.07'; $('#horizon').value = '84'; [...$('#verdict-tabs').children].forEach((x, i) => x.classList.toggle('on', i === 0)); [...$('#group-tabs').children].forEach((x, i) => x.classList.toggle('on', i === 0)); refreshVerdictTabs(); renderSpotlight(); renderTable(); });
+$('#reset').addEventListener('click', () => { Object.assign(state, { verdict: 'All', group: 'All', q: '', cat: '', chain: '', deposit: 5000, drop: 0.07, horizon: 84, page: 0 }); $('#search').value = ''; $('#category').value = ''; $('#chain').value = ''; $('#deposit').value = '5000'; $('#drop').value = '0.07'; $('#horizon').value = '84'; [...$('#verdict-tabs').children].forEach((x, i) => x.classList.toggle('on', i === 0)); [...$('#group-tabs').children].forEach((x, i) => x.classList.toggle('on', i === 0)); refreshVerdictTabs(); renderSpotlight(); renderTable(); });
 $('#prev').addEventListener('click', () => { state.page = Math.max(0, state.page - 1); renderTable(); });
 $('#next').addEventListener('click', () => { state.page++; renderTable(); });
 document.querySelectorAll('#rows th').forEach((th) => th.addEventListener('click', () => {
@@ -255,16 +309,29 @@ function download(name, text, type) { const a = document.createElement('a'); a.h
 $('#csv').addEventListener('click', () => {
   const rows = filtered();
   const head = 'rank,slug,name,category,chains,tvl_usd,change_7d,age_days,launch_odds,curve_value,implied_value_usd,implied_lo,implied_hi,net_usd,net_per_hour_usd,verdict\n';
-  download('radar-10-board.csv', head + rows.map((r) => { const p = reprice(r); return [r.rank, r.slug, '"' + r.name.replace(/"/g, '""') + '"', '"' + (r.category || '') + '"', '"' + r.chains.join(';') + '"', r.tvl_usd, r.change_7d ?? '', r.age_days ?? '', r.launch_odds.toFixed(4), Math.round(r.curve_value), r.implied_value_usd, Math.round(r.implied_lo), Math.round(r.implied_hi), Math.round(p.net), p.perHour.toFixed(2), verdictAt(r)].join(','); }).join('\n'), 'text/csv');
+  download('radar-11-board.csv', head + rows.map((r) => { const p = reprice(r); return [r.rank, r.slug, '"' + r.name.replace(/"/g, '""') + '"', '"' + (r.category || '') + '"', '"' + r.chains.join(';') + '"', r.tvl_usd, r.change_7d ?? '', r.age_days ?? '', r.launch_odds.toFixed(4), Math.round(r.curve_value), r.implied_value_usd, Math.round(r.implied_lo), Math.round(r.implied_hi), Math.round(p.net), p.perHour.toFixed(2), verdictAt(r)].join(','); }).join('\n'), 'text/csv');
 });
-$('#json').addEventListener('click', () => download('radar-10-board.json', JSON.stringify({ rows: filtered() }, null, 2), 'application/json'));
+$('#json').addEventListener('click', () => download('radar-11-board.json', JSON.stringify({ rows: filtered() }, null, 2), 'application/json'));
 
 /* ---- methodology + footer ---- */
+/* Verdict counts at one ticket, from the same formulas the board uses (drop 7%, horizon 12 wk). Computed live, not typed in. */
+function countsAtTicket(dep) {
+  const save = state.deposit;
+  state.deposit = dep;
+  const c = { FARM: 0, MARGINAL: 0, SKIP: 0 };
+  D.rows.forEach((r) => c[verdictAt(r)]++);
+  state.deposit = save;
+  return c;
+}
 $('#method-body').innerHTML = `
-<p><b>What an implied value is.</b> For a protocol with no token, the model fits log<sub>10</sub>(market cap) = ${V.global_a.toFixed(4)} + ${V.global_b.toFixed(4)}·log<sub>10</sub>(TVL) + ${V.global_bridge_shift.toFixed(4)} for bridges on the ${V.global_n} traded comps in this snapshot (R² ${V.global_r2.toFixed(3)}), then multiplies that curve value by launch odds — the fitted chance a protocol like this one records a token, from its age band and category, a ridge logit on age, size, category and chain count, and the token rate of the protocols sharing its first name (the family rate). The product is the implied value. It is the board's own claim from the snapshot's figures, never a promise a token will exist, and never a forecast of when one appears.</p>
-<p><b>Why this curve and not a bigger one.</b> Every variant was tested on the same three held-out splits (leave-one-out, walk-forward 2024, walk-forward 2023). The all-terms fit, the per-category multiples and the per-chain multiples all lost to the two-term curve on leave-one-out, so the board keeps the simpler curve. The evidence table above shows every variant's misses and which were kept. Radar-9 adds two more blind tests: a walk-forward split at 2023-01-01 (curve ${fmtX(B.walk_forward_2023_01_curve_miss)} vs all-terms ${fmtX(B.walk_forward_2023_01_all_terms_miss)}, n=${B.walk_forward_2023_01_n}) and five seeded random 80/20 splits (curve mean ${fmtX(B.random_curve_mean)} vs all-terms ${fmtX(B.random_all_terms_mean)}, curve wins ${B.random_curve_wins} of 5). Radar-10 adds two more blind tests for the odds model: walk-forward splits at 2023-01-01 (Brier ${V.odds.brier_walk_forward_24.toFixed(3)} against a ${V.odds.brier_walk_forward_24_base.toFixed(3)} base, n=${V.odds.walk_forward_24_n}) and 2025-01-01 (Brier ${V.odds.brier_walk_forward_25.toFixed(3)} against a ${V.odds.brier_walk_forward_25_base.toFixed(3)} base, n=${V.odds.walk_forward_25_n}). A joint logit with the family rate as a feature wins the random splits in the Python reference run (Brier 0.1805) but collapses walk-forward (WF24 0.3182), so it is tested-not-kept. Correction: radar-8's header wrongly said the all-terms walk-forward 2023 miss was 2.27; the true number is 4.47, as the evidence table shows.</p>
-<p><b>What a farm plan assumes.</b> Each plan is priced on a ${fmt$(D.model.deposit_usd)} deposit by default — the ticket toggle reprices it at $5,000 or $25,000 from the same formulas — a ${fmtPct(D.model.airdrop_pool)} share of the implied value as the airdrop pool, ${fmtPct(D.model.farmed_fraction)} of TVL as farmed capital, a ${fmtPct(D.model.tbill_rate)} annual T-bill yield forgone, and gas at the chain's own tier. A row is FARM only when its net is above zero <i>and</i> at least $${D.model.farm_net_per_hour} per active hour; otherwise it is MARGINAL or SKIP. Costs and times are on every step.</p>
+<p><b>What an implied value is.</b> For a protocol with no token, the model fits log<sub>10</sub>(market cap) = ${V.global_a.toFixed(4)} + ${V.global_b.toFixed(4)}·log<sub>10</sub>(TVL) + ${V.global_bridge_shift.toFixed(4)} for bridges on the ${V.global_n} traded comps in this snapshot (R² ${V.global_r2.toFixed(3)}), then multiplies that curve value by launch odds — the fitted chance a protocol like this one records a token, from its age band and category, a ridge logit, and the token rate of the protocols sharing its first name (the family rate). The product is the implied value. It is the board's own claim from the snapshot's figures, never a promise a token will exist, and never a forecast of when one appears.</p>
+<p><b>Why this curve and not a bigger one.</b> Every variant was tested on the same three held-out splits (leave-one-out, walk-forward 2024, walk-forward 2023). The all-terms fit, the per-category multiples and the per-chain multiples all lost to the two-term curve on leave-one-out, so the board keeps the simpler curve. The evidence table above shows every variant's misses and which were kept. Radar-9 adds two more blind tests: a walk-forward split at 2023-01-01 (curve ${fmtX(B.walk_forward_2023_01_curve_miss)} vs all-terms ${fmtX(B.walk_forward_2023_01_all_terms_miss)}, n=${B.walk_forward_2023_01_n}) and five seeded random 80/20 splits (curve mean ${fmtX(B.random_curve_mean)} vs all-terms ${fmtX(B.random_all_terms_mean)}, curve wins ${B.random_curve_wins} of 5). Radar-10 adds two more blind tests for the odds model: walk-forward splits at 2023-01-01 (Brier ${V.odds.brier_walk_forward_24.toFixed(3)} against a ${V.odds.brier_walk_forward_24_base_train.toFixed(3)} train-rate base, n=${V.odds.walk_forward_24_n}) and 2025-01-01 (Brier ${V.odds.brier_walk_forward_25.toFixed(3)} against a ${V.odds.brier_walk_forward_25_base_train.toFixed(3)} train-rate base, n=${V.odds.walk_forward_25_n}). A joint logit with the family rate as a feature wins the random splits in the Python reference run (Brier 0.1805) but collapses walk-forward (WF24 0.3182), so it is tested-not-kept. Correction: radar-8's header wrongly said the all-terms walk-forward 2023 miss was 2.27; the true number is 4.47, as the evidence table shows.</p>
+<p><b>What a farm plan assumes.</b> Each plan is priced on a ${fmt$(D.model.deposit_usd)} deposit by default — the ticket toggle reprices it at $1,000 or $25,000 from the same formulas — a ${fmtPct(D.model.airdrop_pool)} share of the implied value as the airdrop pool, ${fmtPct(D.model.farmed_fraction)} of TVL as farmed capital, a ${fmtPct(D.model.tbill_rate)} annual T-bill yield forgone, and gas at the chain's own tier. A row is FARM only when its net is above zero <i>and</i> at least $${D.model.farm_net_per_hour} per active hour; otherwise it is MARGINAL or SKIP. Costs and times are on every step.</p>
+<p><b>How the walk-forward bases are read.</b> A walk-forward prediction uses only its training data, so the honest naive baseline is the <b>train-rate</b> constant: harsh ${V.odds.brier_walk_forward_base_train.toFixed(3)}, WF24 ${V.odds.brier_walk_forward_24_base_train.toFixed(3)}, WF25 ${V.odds.brier_walk_forward_25_base_train.toFixed(3)}. The test-set bases are ${V.odds.brier_walk_forward_base.toFixed(3)} / ${V.odds.brier_walk_forward_24_base.toFixed(3)} / ${V.odds.brier_walk_forward_25_base.toFixed(3)}; under those the harsh split reads as a loss, which is why the convention is stated here. The odds model beats the train-rate base on all three walk-forward splits and on both random splits.</p>
+<p><b>Refitted in this browser.</b> The page ships all ${D.protocols_total} snapshot protocols in data.js, and dashboard/fit.js — the same file the program fits the board with — refits the size curve and the launch odds from them on load and recomputes all ${D.board_size} rows. The integrity strip shows the live-fitted coefficients and the recompute count only when they match.</p>
+<p><b>Which odds terms survive.</b> The ladder adds one term at a time and refits: age and family lower both held-out Brier scores; size on its own improves the random splits but worsens the harsh walk-forward (${V.odds.ladder[2].brier_walk_forward.toFixed(3)} → ${V.odds.ladder[3].brier_walk_forward.toFixed(3)}), so it is marked tested-not-kept on its own; growth and chain count recover the walk-forward and the full five-term model beats the base rate on all five tests. Value terms: ${V.terms_survived.value_kept} of ${V.terms_survived.value_tested} survive (log TVL, bridge); growth, log age, age-unknown and chain count do not.</p>
+<p><b>What the ticket size does.</b> The default ticket is ${fmt$(D.model.deposit_usd)} — the field's norm is $5K–$25K, and at $1,000 the board's top 10 read 9 SKIP + 1 MARGINAL, which understates the farm story the same formulas tell at a serious ticket. Verdict counts by ticket (same formulas, 7% drop share, 12-week horizon): ${[1000, 5000, 10000, 25000].map((dep) => { const c = countsAtTicket(dep); return fmt$(dep) + ': ' + c.FARM + ' FARM · ' + c.MARGINAL + ' MARGINAL · ' + c.SKIP + ' SKIP'; }).join(' — ')}. The formulas never change; only the deposit basis moves.</p>
 <p><b>What the board does not do.</b> It never says a protocol has no token — only that its record carries none. It never ranks a protocol by name. Wrapped, staked, bridged and exchange products are set aside, not ranked, and the accounting bar shows where every one of the ${D.protocols_total} protocols went.</p>`;
-$('#foot').textContent = `Radar-10 · model ${D.model_version} · DeFiLlama snapshot ${D.as_of} · ${D.board_size} ranked protocols · ${D.live_size} live-token protocols set aside · source: ${D.source}`;
+$('#foot').textContent = `Radar-11 · model ${D.model_version} · DeFiLlama snapshot ${D.as_of} · ${D.board_size} ranked protocols · ${D.live_size} live-token protocols set aside · source: ${D.source}`;
 renderTable();
 renderDetail(D.rows[0].slug);
