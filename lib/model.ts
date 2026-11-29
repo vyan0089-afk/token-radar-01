@@ -1,9 +1,10 @@
-// Token Radar — model radar-9: one sealed snapshot in, one ranked board out.
+// Token Radar — model radar-10: one sealed snapshot in, one ranked board out.
 //
-// Radar-9 keeps the radar-8 value model EXACTLY (it wins held-out across
-// 25+ variants tested on the same splits) and adds two independent blind
-// tests to the evidence. Nothing about the kept model changed: same
-// curve, same odds ensemble, same board, same farm rule.
+// Radar-10 keeps the radar-9 value model EXACTLY (it wins held out across
+// 39 variants tested on the same splits in Radar-9 + Radar-10) and adds a
+// family-rate third component to the launch-odds ensemble, plus two new
+// walk-forward odds tests to the evidence. Nothing about the kept value
+// model changed: same curve, same board shape, same farm rule.
 //
 //   * THE CURVE IS THE LEAVE-OUT WINNER, UNCHANGED. log10(mcap) =
 //     a + b x log10(TVL) + a fitted bridge shift, MAD-trimmed, on the
@@ -17,14 +18,19 @@
 //     number, verified by running radar-8's own code, is 4.47. No
 //     term is kept unless it lowers BOTH the leave-one-out and the
 //     walk-forward miss; nothing tested here does.
-//   * LAUNCH ODDS are the radar-7 ensemble — the age-band x category
-//     rate (shrunk toward the band rate) averaged in logit space with
-//     a ridge logistic — reported with Brier scores: even/odd split
-//     0.2015, 5-fold 0.1906, walk-forward 0.2784 against a base rate
-//     of 0.2411. The odds model beats the base rate on random splits
-//     and loses to it walk-forward; the board reports both numbers
-//     rather than hiding the walk-forward loss. Accuracy 67.8%
-//     hold-out, 71.6% 5-fold, AUC 0.756 / 0.778.
+//   * LAUNCH ODDS are the radar-9 ensemble plus a family-rate third
+//     component (Radar-10, O6a): the age-band x category rate, a ridge
+//     logistic, and the share of protocols sharing the first word of
+//     the name that has a token (shrunk toward the band odds, k=5),
+//     averaged in logit space. Reported with Brier scores: even/odd
+//     split 0.1960, 5-fold 0.1851, walk-forward 0.2769 against a base
+//     rate of 0.2411. The odds model beats the base rate on random
+//     splits and loses to it walk-forward; the board reports both
+//     numbers rather than hiding the walk-forward loss. Accuracy
+//     ~68% hold-out, ~72% 5-fold, AUC ~0.76 / ~0.78. A joint logit
+//     with the family rate as a feature (O13) wins the random splits
+//     decisively (Brier 0.1805) but collapses on every walk-forward
+//     (WF24 0.3182), so it is tested-not-kept, not used.
 //   * IMPLIED VALUE is curve value x launch odds, with no hand
 //     multiplier anywhere. The board shows both the curve value ("if
 //     it launches") and the implied value, so a reader can check the
@@ -58,6 +64,15 @@
 //     TypeScript run reports its own numbers, including any seed the
 //     curve loses. Both tests are computed by backtest(), not
 //     hand-typed, and the dashboard's evidence section shows them.
+//   * NEW IN RADAR-10: TWO MORE ODDS BLIND TESTS. (a) Walk-forward
+//     at 2023-01-01 for the odds model: fit on protocols listed
+//     before 2023-01-01, score those listed 2023-01-01..2024-11-14
+//     (every test protocol has at least 24 months of history).
+//     (b) Walk-forward at 2025-01-01: fit before 2025-01-01, score
+//     those listed after. Both are computed by oddsValidation(),
+//     not hand-typed, and shown in the dashboard's odds evidence
+//     table beside the harsh 2024 walk-forward — including the loss,
+//     which the board still reports.
 //
 // No protocol name is ever special-cased: the same functions score
 // every row, and the dashboard shows each row's curve value, odds
@@ -129,7 +144,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-9';
+export const MODEL_VERSION = 'radar-10';
 
 /** The board's size: 40 watchlist + 138 early below the floor + 20 off-list. */
 export const BOARD_ROWS = 198;
@@ -332,6 +347,18 @@ export interface OddsValidation {
   brier_walk_forward_base: number;
   /** Protocols in the walk-forward test set. */
   walk_forward_n: number;
+  /** Radar-10 blind test: Brier walk-forward at 2023-01-01, test listed 2023-01-01..2024-11-14 (every test protocol has >= 24 months of history). */
+  brier_walk_forward_24: number;
+  /** Brier score of the base rate on the same WF24 test set. */
+  brier_walk_forward_24_base: number;
+  /** Protocols in the WF24 test set. */
+  walk_forward_24_n: number;
+  /** Radar-10 blind test: Brier walk-forward at 2025-01-01, test listed on or after 2025-01-01. */
+  brier_walk_forward_25: number;
+  /** Brier score of the base rate on the same WF25 test set. */
+  brier_walk_forward_25_base: number;
+  /** Protocols in the WF25 test set. */
+  walk_forward_25_n: number;
 }
 
 /** The leave-one-out backtest on the listed protocols, run once per snapshot. */
@@ -412,6 +439,8 @@ export interface BoardRow {
   implied_value_usd: number;
   /** What the row's own record does not say: missing growth, unknown age, TVL under the floor, null category, a single chain, or a wrapped, staked or bridged product. */
   integrity: string[];
+  /** Whether the row's category takes a deposit for points (a farm plan exists); false rows are SKIP by construction. */
+  farmable: boolean;
   model: {
     curve_value: number;
     curve_a: number;
@@ -422,6 +451,10 @@ export interface BoardRow {
     launch_odds: number;
     launch_odds_band_odds: number;
     launch_odds_logit: number;
+    /** The family-rate component (Radar-10, O6a): null when the row has no family. */
+    launch_odds_family_odds: number | null;
+    launch_odds_family_n: number;
+    launch_odds_family_rate: number | null;
     launch_odds_n: number;
     launch_odds_band: number;
     launch_odds_band_n: number;
@@ -463,6 +496,10 @@ export interface RadarRow {
   launch_odds: number;
   launch_odds_band_odds: number;
   launch_odds_logit: number;
+  /** The family-rate component (Radar-10, O6a): null when the row has no family. */
+  launch_odds_family_odds: number | null;
+  launch_odds_family_n: number;
+  launch_odds_family_rate: number | null;
   launch_odds_n: number;
   launch_odds_band: number;
   launch_odds_band_n: number;
@@ -471,6 +508,8 @@ export interface RadarRow {
   growth_pct: number;
   chain_count: number;
   integrity: string[];
+  /** Whether the row's category takes a deposit for points (a farm plan exists); false rows are SKIP by construction. */
+  farmable: boolean;
   economics: FarmEconomics;
   farm_steps: string[];
 }
@@ -502,6 +541,16 @@ export interface AccountingRow {
   note: string;
 }
 
+/** One row of "the record behind the odds": how often protocols listed in an age band have a token, computed from the snapshot. */
+export interface AgeRateRow {
+  /** The age band's label, e.g. "0–1y". */
+  band: string;
+  /** Protocols in the band with a known listing date. */
+  n: number;
+  /** Share of them that has a token. */
+  token_share: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, the backtest, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -522,6 +571,8 @@ export interface RadarData {
   listed: ListedRow[];
   rows: RadarRow[];
   live: LiveRow[];
+  /** The record behind the odds: token share by years listed (Radar-10). */
+  age_rate_table: AgeRateRow[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -956,10 +1007,41 @@ export function launchOdds(
   return { odds: clamp(bandRate), n: inBand.length, band, band_n: inBand.length, band_rate: bandRate, perCategory: false };
 }
 
+/** The first word of a protocol's name: the family it belongs to. */
+function familyFirstWord(name: string): string {
+  const parts = name.split(/\s+/).filter((s) => s.length > 0);
+  return parts.length > 0 ? parts[0]! : name;
+}
+
+/**
+ * A protocol's family rate (Radar-10, O6a): the protocols sharing the
+ * first word of its name, excluding the protocol itself, and the share
+ * of them that has a token, shrunk toward the band odds with weight
+ * n / (n + k). Returns null when no family member exists in
+ * `protocols` — the ensemble then falls back to band + logit exactly
+ * as Radar-9. The shrink target is the band odds (the category-shrunk
+ * band rate, clamped), the same value the Python reference uses.
+ */
+export function familyRate(
+  protocols: SnapshotProtocol[],
+  protocol: SnapshotProtocol,
+  bandOdds: number,
+): { rate: number; n: number } | null {
+  const first = familyFirstWord(protocol.name);
+  const fam = protocols.filter((q) => q.slug !== protocol.slug && familyFirstWord(q.name) === first);
+  if (fam.length === 0) return null;
+  const share = fam.filter(hasToken).length / fam.length;
+  const w = fam.length / (fam.length + FAMILY_SHRINK_K);
+  const rate = Math.min(0.95, Math.max(0.05, w * share + (1 - w) * bandOdds));
+  return { rate, n: fam.length };
+}
+
 /** Categories with at least this many protocols in the training set get their own dummy in the logistic odds model. */
 const LOGIT_MIN_CATEGORY = 25;
 /** Ridge penalty on the logistic model's non-intercept coefficients. */
 const LOGIT_LAMBDA = 10;
+/** Family-rate shrinkage inside the odds ensemble: a family's rate weighs n / (n + k) toward the band odds. */
+const FAMILY_SHRINK_K = 5;
 
 /** The logistic odds model's features: one dummy per age band, one per frequent category, plus log10 TVL, the clamped 7-day growth, the chain count and log10 age. */
 function logitFeatures(asOf: string, topCats: string[], p: SnapshotProtocol): number[] {
@@ -1029,11 +1111,17 @@ function fitLogitModel(train: SnapshotProtocol[], asOf: string): (p: SnapshotPro
   };
 }
 
-/** One protocol's launch odds from a fitted odds model: the ensemble value plus its two components. */
+/** One protocol's launch odds from a fitted odds model: the ensemble value plus its components. */
 export interface OddsPrediction {
   odds: number;
   bandOdds: number;
   logitOdds: number;
+  /** The family-rate component (Radar-10, O6a): null when the protocol has no family in the fit set. */
+  familyOdds: number | null;
+  /** Protocols sharing the first word of this protocol's name, excluding itself. */
+  familyN: number;
+  /** The family rate before clamping into the ensemble (null when no family). */
+  familyRate: number | null;
   band: number;
   band_n: number;
   band_rate: number;
@@ -1048,10 +1136,14 @@ export interface OddsModel {
 
 /**
  * The launch-odds model, fitted once on `protocols`: the average, in logit
- * space, of the age-band x category rate and the ridge logistic regression
- * above. Both components are fitted on the same protocols, so a hold-out
- * test fits this whole function on its train half and calls it on the test
- * half — nothing about a test protocol leaks into its own odds.
+ * space, of the age-band x category rate, the ridge logistic regression
+ * above, and (Radar-10, O6a) the family rate — the share of protocols
+ * sharing the first word of the name that has a token, shrunk toward the
+ * band odds. A protocol with no family averages the two components
+ * exactly as Radar-9 did. All components are fitted on the same
+ * protocols, so a hold-out test fits this whole function on its train
+ * half and calls it on the test half — nothing about a test protocol
+ * leaks into its own odds.
  */
 export function fitOddsModel(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants): OddsModel {
   const logitPredict = fitLogitModel(protocols, asOf);
@@ -1059,11 +1151,17 @@ export function fitOddsModel(protocols: SnapshotProtocol[], asOf: string, model:
     predict(p: SnapshotProtocol): OddsPrediction {
       const band = launchOdds(protocols, asOf, p, model);
       const lo = logitPredict(p);
-      const odds = sigmoid((logitOf(band.odds) + logitOf(lo)) / 2);
+      const fam = familyRate(protocols, p, band.odds);
+      const parts = [logitOf(band.odds), logitOf(lo)];
+      if (fam !== null) parts.push(logitOf(fam.rate));
+      const odds = sigmoid(parts.reduce((s, v) => s + v, 0) / parts.length);
       return {
         odds,
         bandOdds: band.odds,
         logitOdds: lo,
+        familyOdds: fam === null ? null : fam.rate,
+        familyN: fam === null ? 0 : fam.n,
+        familyRate: fam === null ? null : fam.rate,
         band: band.band,
         band_n: band.band_n,
         band_rate: band.band_rate,
@@ -1130,6 +1228,17 @@ export function oddsValidation(snapshot: Snapshot, model: ModelConstants = MODEL
   const wfModel = fitOddsModel(older, snapshot.as_of, model);
   const wfScored = newer.map((p) => ({ actual: hasToken(p), odds: wfModel.predict(p).odds }));
   const wfBase = newer.filter((p) => hasToken(p)).length / Math.max(1, newer.length);
+  // Radar-10 blind tests: two more walk-forward splits, fitted and scored the same way.
+  const older24 = sorted.filter((p) => p.listed_at !== null && p.listed_at < '2023-01-01');
+  const newer24 = sorted.filter((p) => p.listed_at !== null && p.listed_at >= '2023-01-01' && p.listed_at <= '2024-11-14');
+  const wf24Model = fitOddsModel(older24, snapshot.as_of, model);
+  const wf24Scored = newer24.map((p) => ({ actual: hasToken(p), odds: wf24Model.predict(p).odds }));
+  const wf24Base = newer24.filter((p) => hasToken(p)).length / Math.max(1, newer24.length);
+  const older25 = sorted.filter((p) => p.listed_at !== null && p.listed_at < '2025-01-01');
+  const newer25 = sorted.filter((p) => p.listed_at !== null && p.listed_at >= '2025-01-01');
+  const wf25Model = fitOddsModel(older25, snapshot.as_of, model);
+  const wf25Scored = newer25.map((p) => ({ actual: hasToken(p), odds: wf25Model.predict(p).odds }));
+  const wf25Base = newer25.filter((p) => hasToken(p)).length / Math.max(1, newer25.length);
   return {
     n: test.length,
     train_n: train.length,
@@ -1147,6 +1256,12 @@ export function oddsValidation(snapshot: Snapshot, model: ModelConstants = MODEL
     brier_walk_forward: brierOf(wfScored),
     brier_walk_forward_base: wfBase * (1 - wfBase),
     walk_forward_n: newer.length,
+    brier_walk_forward_24: brierOf(wf24Scored),
+    brier_walk_forward_24_base: wf24Base * (1 - wf24Base),
+    walk_forward_24_n: newer24.length,
+    brier_walk_forward_25: brierOf(wf25Scored),
+    brier_walk_forward_25_base: wf25Base * (1 - wf25Base),
+    walk_forward_25_n: newer25.length,
   };
 }
 
@@ -1389,7 +1504,9 @@ export function randomSplitTests(snapshot: Snapshot, model: ModelConstants = MOD
  * principled variants refitted for radar-8 (per-category and
  * per-chain multiples), each tested on the same three splits. Radar-9
  * adds two more blind tests: a walk-forward split at 2023-01-01 and
- * five seeded random 80/20 splits (see randomSplitTests). The board's
+ * five seeded random 80/20 splits (see randomSplitTests). Radar-10
+ * adds two more odds blind tests: walk-forward splits at 2023-01-01
+ * (WF24) and 2025-01-01 (WF25), computed by oddsValidation(). The board's
  * curve is whichever pricer wins the leave-one-out test; the losers
  * are reported beside it, not hidden.
  */
@@ -2100,6 +2217,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     age_days: s.age,
     implied_value_usd: s.implied,
     integrity: integrityFlags(s.p, snapshot.floor_usd),
+    farmable: hasClearFarmPath(s.p),
     model: {
       curve_value: Math.round(s.curveVal),
       curve_a: round4(s.pricer.curve.a),
@@ -2110,6 +2228,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       launch_odds: s.odds.odds,
       launch_odds_band_odds: Math.round(s.odds.bandOdds * 10000) / 10000,
       launch_odds_logit: Math.round(s.odds.logitOdds * 10000) / 10000,
+      launch_odds_family_odds: s.odds.familyOdds === null ? null : Math.round(s.odds.familyOdds * 10000) / 10000,
+      launch_odds_family_n: s.odds.familyN,
+      launch_odds_family_rate: s.odds.familyRate === null ? null : Math.round(s.odds.familyRate * 10000) / 10000,
       launch_odds_n: s.odds.n,
       launch_odds_band: s.odds.band,
       launch_odds_band_n: s.odds.band_n,
@@ -2237,6 +2358,9 @@ export function radarRow(row: BoardRow, range?: BootstrapRange): RadarRow {
     launch_odds: row.model.launch_odds,
     launch_odds_band_odds: row.model.launch_odds_band_odds,
     launch_odds_logit: row.model.launch_odds_logit,
+    launch_odds_family_odds: row.model.launch_odds_family_odds,
+    launch_odds_family_n: row.model.launch_odds_family_n,
+    launch_odds_family_rate: row.model.launch_odds_family_rate,
     launch_odds_n: row.model.launch_odds_n,
     launch_odds_band: row.model.launch_odds_band,
     launch_odds_band_n: row.model.launch_odds_band_n,
@@ -2245,6 +2369,7 @@ export function radarRow(row: BoardRow, range?: BootstrapRange): RadarRow {
     growth_pct: row.model.growth_pct,
     chain_count: row.model.chain_count,
     integrity: row.integrity,
+    farmable: row.farmable,
     economics: row.economics,
     farm_steps: row.farm_steps,
   };
@@ -2303,6 +2428,27 @@ export function bootstrapRanges(
   return out;
 }
 
+/** The record behind the odds: for each age band, how many protocols with a known listing date sit in it and what share of them has a token. Computed from the snapshot, never hand-typed. */
+export function ageRateTable(snapshot: Snapshot): AgeRateRow[] {
+  const bands: [string, (age: number) => boolean][] = [
+    ['0–1y', (a) => a < 365],
+    ['1–2y', (a) => a >= 365 && a < 730],
+    ['2–3y', (a) => a >= 730 && a < 1095],
+    ['3+y', (a) => a >= 1095],
+  ];
+  return bands.map(([label, test]) => {
+    const inBand = snapshot.protocols.filter((p) => {
+      const age = ageDays(snapshot.as_of, p.listed_at);
+      return age !== null && test(age);
+    });
+    return {
+      band: label,
+      n: inBand.length,
+      token_share: inBand.length === 0 ? 0 : inBand.filter(hasToken).length / inBand.length,
+    };
+  });
+}
+
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
@@ -2327,6 +2473,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     listed: listedRows(snapshot),
     rows: board.map((r) => radarRow(r, ranges.get(r.slug))),
     live,
+    age_rate_table: ageRateTable(snapshot),
   };
   return { board, radar };
 }
